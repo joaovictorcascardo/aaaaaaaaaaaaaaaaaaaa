@@ -1,0 +1,12 @@
+{
+  "name": "java-uml-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gera diagrama UML (Mermaid .mmd + .png) a partir de uma pasta de arquivos .java",
+  "bin": {
+    "java-uml": "java-uml.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

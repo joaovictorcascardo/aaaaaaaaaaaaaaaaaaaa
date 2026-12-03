@@ -1,0 +1,40 @@
+<idea-plugin>
+    <id>br.javauml.mermaid</id>
+    <name>Java UML (Mermaid)</name>
+    <version>1.2.0</version>
+    <vendor>Local</vendor>
+    <description><![CDATA[
+    Botão direito numa pasta com arquivos .java → <b>Java UML</b> → gera
+    <code>diagrama-uml.png</code> e <code>diagrama-uml.mmd</code> na própria pasta.<br>
+    Herança, realização, composição, agregação, associação, dependência e multiplicidade
+    decididas por regras fixas lidas do código.
+    ]]></description>
+
+    <idea-version since-build="223"/>
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <notificationGroup id="Java UML" displayType="BALLOON"/>
+    </extensions>
+
+    <actions>
+        <group id="JavaUml.Menu" text="Java UML" popup="true" icon="/icons/uml.svg">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="after" relative-to-action="ProjectViewPopupMenuRefactoringGroup"/>
+            <action id="JavaUml.Gerar" class="br.javauml.GerarUmlAction"
+                    text="Gerar UML (PNG + MMD)"
+                    description="Gera diagrama-uml.png e diagrama-uml.mmd a partir dos .java desta pasta">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift U"/>
+            </action>
+            <action id="JavaUml.GerarSemGetters" class="br.javauml.GerarUmlAction$SemGetters"
+                    text="Gerar UML sem getters/setters"
+                    description="Igual, mas sem os métodos get/set/is"/>
+            <action id="JavaUml.GerarComConstrutores" class="br.javauml.GerarUmlAction$ComConstrutores"
+                    text="Gerar UML com construtores"
+                    description="Igual, mas mostrando os construtores"/>
+            <separator/>
+            <action id="JavaUml.SemCor" class="br.javauml.SemCorToggle"
+                    text="Sem cor (tudo branco)"
+                    description="Marcado: diagrama branco com linhas pretas. Desmarcado: colorido"/>
+        </group>
+    </actions>
+</idea-plugin>

@@ -1,0 +1,10 @@
+node_modules/
+intellij-plugin/build/
+intellij-plugin/stage/
+diagrama-uml.*
+*.log
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini

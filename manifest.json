@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Java → UML no Mermaid",
+  "version": "1.0.0",
+  "description": "Escolha a pasta com seus arquivos .java e o diagrama de classes UML aparece no Mermaid Live, com herança, composição, agregação e dependência.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Java → UML no Mermaid",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://mermaid.live/*"],
+      "js": ["parser.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
