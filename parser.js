@@ -642,9 +642,30 @@
             check = true;
             reason = `não há "new" nem parâmetro atribuído a "${f.name}". Associação simples; confira no código.`;
           }
+          // Atributo único: "1" só se sempre tem valor (preenchido na declaração ou em todo construtor).
+          // Começa vazio e é preenchido depois, recebe null ou o código testa == null → "0..1".
+          let optWhy = '';
+          if (!many && !optional) {
+            const assignRe = new RegExp('(?:\\bthis\\s*\\.\\s*|(?<![\\w.$]))' + fName + '\\s*=(?!=)\\s*([^;]+);');
+            const nullRe = new RegExp('(?:\\bthis\\s*\\.\\s*|(?<![\\w.$]))' + fName + '\\s*[!=]=\\s*null\\b|\\bnull\\s*[!=]=\\s*(?:this\\s*\\.\\s*)?' + fName + '\\b');
+            const setsNull = new RegExp('(?:\\bthis\\s*\\.\\s*|(?<![\\w.$]))' + fName + '\\s*=(?!=)\\s*null\\s*;');
+            const initOk = f.init && !/^\s*null\s*$/.test(f.init);
+            const blockOk = c.initializers.some((b) => assignRe.test(b));
+            // construtores que delegam com this(...) contam pelo construtor chamado
+            const ctors = c.ctors.filter((m) => !/^\s*this\s*\(/.test(m.body || ''));
+            const ctorOk = ctors.length > 0 && ctors.every((m) => {
+              const a = assignRe.exec(m.body || '');
+              return a && a[1].trim() !== 'null';
+            });
+            const all = allCode.map((x) => x.body).join('\n');
+            if (nullRe.test(all)) optWhy = `o código testa "${f.name} == null"`;
+            else if (setsNull.test(all)) optWhy = `"${f.name}" recebe null em algum ponto`;
+            else if (!initOk && !blockOk && !ctorOk) optWhy = `"${f.name}" começa vazio e só é preenchido depois (fora do construtor)`;
+            if (optWhy) reason += ` Cardinalidade 0..1: ${optWhy}.`;
+          }
           addRel({
             type, from: c, to: target, label: f.name, reason, check,
-            mult: many ? ['1', '0..*'] : optional ? ['1', '0..1'] : ['1', '1'],
+            mult: many ? ['1', '0..*'] : (optional || optWhy) ? ['1', '0..1'] : ['1', '1'],
           });
         }
       }
