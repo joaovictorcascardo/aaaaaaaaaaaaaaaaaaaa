@@ -1,0 +1,10 @@
+associação Categoria -> Tamanho 1:0..1 padrao
+realização Operacao -> Calculo
+associação Pedido -> Status 1:1 status
+associação Pedido -> Categoria 1:1 categoria
+associação Pedido -> Tamanho 1:0..* tamanhos
+associação Pedido -> Status 1:0..* historico
+associação Pedido -> Prioridade 1:1 prioridade
+dependência Pedido -> Operacao 1:1
+dependência Relatorio -> Pedido 1:1
+dependência Relatorio -> Status 1:1

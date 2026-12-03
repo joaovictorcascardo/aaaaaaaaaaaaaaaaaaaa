@@ -25,13 +25,22 @@ Três formas de usar, todas com o mesmo leitor (`parser.js`):
 - Quando o código é ambíguo (cria **e** recebe de fora, ou o atributo nunca é preenchido), a relação vem marcada **CONFERIR** com o motivo.
 - Sem modificador de acesso: atributo vira `-` e método vira `+` (use `--til` para o `~` de pacote da UML).
 - Construtores ficam ocultos por padrão.
+- Atributo único é `1` quando sempre tem valor (declaração ou todo construtor); é `0..1` quando começa vazio e é preenchido depois, recebe `null` ou o código testa `== null`.
+- Enum: atributo de enum é associação (enum não é parte de ninguém); usar `Status.PAGO` num método é dependência.
+- `record`: componentes viram agregação (vêm pelo construtor).
 - Classes de teste (`Teste`, `Testes`, `*Test`, pasta `test/`) ficam fora do diagrama (`--com-testes` inclui).
-- Dependência redundante é escondida: se `Main` só cria `Pix` para entregar ao `Menu`, e o `Menu` já guarda o `Pix`, aparece só `Main ..> Menu` (`--todas-dependencias` mostra todas).
+- Dependência redundante é escondida só com prova: `Main` faz `Pix pix = new Pix()` e o `pix` só é usado em `new Menu(..., pix)`, e o `Menu` guarda o `Pix` → aparece só `Main ..> Menu`. Qualquer outro uso do `Pix` no `Main` mantém a seta (`--todas-dependencias` mostra todas).
 - Getters/setters de interface ou abstratos nunca são escondidos pelo "sem getters" (fazem parte do contrato).
 
 ## Layout e .drawio
 
 O desenho usa o layout **ELK** (camadas, setas em ângulo reto, menos cruzamentos). O `.drawio` sai com **as mesmas posições e o mesmo traçado de setas do PNG**, mas tudo editável: arrastar blocos, mudar cores, mexer nas setas. Abre no [draw.io](https://app.diagrams.net) (Arquivo → Abrir), no app desktop ou no IntelliJ com o plugin *Diagrams.net Integration*.
+
+## Testes
+
+`node tests/run.js` roda os casos de `tests/casos/`: cada pasta tem código Java com pegadinhas e um `esperado.txt` escrito à mão (uma relação por linha: tipo, de, para, cardinalidade, papel). Cobre composição, agregação, associação, dependência, herança, enums, records, genéricos, cardinalidade (`0..1`, `0..*`, construtor com `this(...)`) e um caso real (cafeteria). **O build do plugin não gera o jar se algum teste falhar.**
+
+Achou um diagrama errado? Crie uma pasta em `tests/casos/` com o código e o `esperado.txt` certo, corrija até passar.
 
 ## Plugin IntelliJ
 

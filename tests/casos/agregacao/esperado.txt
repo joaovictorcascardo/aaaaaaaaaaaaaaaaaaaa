@@ -1,0 +1,3 @@
+agregação Turma -> Aluno 1:0..* alunos
+agregação Turma -> Professor 1:1 professor
+agregação Turma -> Sala 1:0..1 sala

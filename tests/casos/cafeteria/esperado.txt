@@ -1,0 +1,15 @@
+dependência CaixaCafeteria -> MeioPagamento 1:1
+dependência CaixaCafeteria -> MeioPagamentoAuditavel 1:1
+dependência CaixaCafeteria -> PoliticaCafeteria 1:1
+realização CartaoCredito -> MeioPagamentoAuditavel
+realização Dinheiro -> MeioPagamento
+dependência Main -> Menu 1:1
+herança MeioPagamentoAuditavel -> MeioPagamento
+herança MeioPagamentoAuditavel -> Auditavel
+agregação Menu -> CaixaCafeteria 1:1 caixa
+agregação Menu -> Pix 1:1 pix
+agregação Menu -> CartaoCredito 1:1 cartao
+agregação Menu -> MeioPagamento 1:0..1 ultimoMeio
+dependência Menu -> PoliticaCafeteria 1:1
+dependência Menu -> Dinheiro 1:1
+realização Pix -> MeioPagamentoAuditavel

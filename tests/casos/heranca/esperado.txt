@@ -1,0 +1,4 @@
+herança Domestico -> Animal
+realização Mamifero -> Animal
+herança Cachorro -> Mamifero
+realização Cachorro -> Domestico

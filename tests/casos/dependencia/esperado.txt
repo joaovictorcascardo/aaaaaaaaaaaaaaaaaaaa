@@ -1,0 +1,5 @@
+dependência Impressora -> Recibo 1:1
+dependência Caixa -> Recibo 1:0..*
+dependência Caixa -> Log 1:1
+dependência Caixa -> Impressora 1:1
+associação Gerente -> Caixa 1:0..1 caixa CONFERIR

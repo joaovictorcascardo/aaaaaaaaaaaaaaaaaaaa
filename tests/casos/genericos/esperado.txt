@@ -1,0 +1,2 @@
+associação Estoque -> Produto 1:0..* porCategoria CONFERIR
+composição Estoque -> Caixa 1:1 caixa

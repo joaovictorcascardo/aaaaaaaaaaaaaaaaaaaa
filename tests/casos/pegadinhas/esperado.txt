@@ -1,0 +1,8 @@
+realização Pix -> Pagamento
+realização Cartao -> Pagamento
+composição Loja -> Pagamento 1:1 padrao
+dependência Loja -> Pix 1:1
+dependência Loja -> Cartao 1:1
+agregação Loja -> Vendedor 1:1 gerente
+associação Loja -> Produto 1:0..* vitrine CONFERIR
+composição Loja -> Endereco 1:1 endereco

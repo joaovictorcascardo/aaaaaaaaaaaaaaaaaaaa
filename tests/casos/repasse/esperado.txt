@@ -1,0 +1,5 @@
+agregação Conta -> Banco 1:1 banco
+agregação Agencia -> Cliente 1:1 cliente
+dependência Main -> Conta 1:1
+dependência Main -> Agencia 1:1
+dependência Main -> Cliente 1:1

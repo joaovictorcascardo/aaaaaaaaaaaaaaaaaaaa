@@ -9,6 +9,8 @@ JDK="${JDK_HOME:-${JAVA_HOME:-$(ls -d "$HOME"/.jdks/*21* "$HOME"/.jdks/*17* 2>/d
 [ -d "$IDEA/lib" ] || { echo "Defina IDEA_HOME com a pasta do IntelliJ"; exit 1; }
 [ -x "$JDK/bin/javac" ] || [ -x "$JDK/bin/javac.exe" ] || { echo "Defina JDK_HOME com um JDK 17+"; exit 1; }
 cd "$(dirname "$0")"
+# os testes do leitor travam o build: se algum caso errar, não sai jar
+node ../tests/run.js || { echo "Testes falharam: jar NÃO gerado"; exit 1; }
 rm -rf build dist stage && mkdir -p build/engine dist stage/cli/vendor
 "$JDK/bin/javac" --release 17 -encoding UTF-8 -nowarn -cp "$IDEA/lib/*" -d build src/br/javauml/*.java
 cp -r resources/* build/

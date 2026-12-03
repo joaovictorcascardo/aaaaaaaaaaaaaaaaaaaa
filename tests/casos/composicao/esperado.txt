@@ -1,0 +1,5 @@
+composição Carro -> Motor 1:1 motor
+composição Carro -> Roda 1:0..* rodas
+composição Carro -> Banco 1:1 banco
+composição Carro -> Farol 1:0..* farois
+composição Carro -> Estepe 1:0..* estepes

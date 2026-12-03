@@ -1,0 +1,4 @@
+agregação Pedido -> Item 1:0..* itens
+associação Pedido -> Cupom 1:0..1 cupom CONFERIR
+agregação Pedido -> Endereco 1:0..1 entrega
+agregação Pedido -> Cliente 1:1 cliente

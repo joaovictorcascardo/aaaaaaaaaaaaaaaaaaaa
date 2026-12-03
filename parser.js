@@ -554,7 +554,8 @@
         let targetsTypes;
         if (MAP_TYPES.has(pt.base) && pt.args.length === 2) { many = true; targetsTypes = [pt.args[1].raw, pt.args[0].raw]; }
         else if ((many || optional) && pt.args.length) targetsTypes = pt.args.map((a) => a.raw);
-        else targetsTypes = [pt.raw];
+        // Caixa<Produto> é um atributo do tipo Caixa; o Produto é só parâmetro do genérico
+        else targetsTypes = [pt.args.length ? pt.base : pt.raw];
         if (pt.array > 0 && !pt.args.length) targetsTypes = [pt.raw];
 
         const targets = [];
@@ -564,6 +565,8 @@
         for (const target of targets) {
           structuralTargets.add(target);
           const ev = { internal: [], external: [] };
+          // componente de record: sempre vem de fora, pelo construtor canônico
+          if (f.fromRecord) ev.external.push(`"${f.name}" é componente do record (recebido no construtor)`);
           const fName = escapeRe(f.name);
           const creates = (expr) => {
             const m = /^\s*new\s+([\w.]+)/.exec(expr);
@@ -653,7 +656,7 @@
             const blockOk = c.initializers.some((b) => assignRe.test(b));
             // construtores que delegam com this(...) contam pelo construtor chamado
             const ctors = c.ctors.filter((m) => !/^\s*this\s*\(/.test(m.body || ''));
-            const ctorOk = ctors.length > 0 && ctors.every((m) => {
+            const ctorOk = f.fromRecord || ctors.length > 0 && ctors.every((m) => {
               const a = assignRe.exec(m.body || '');
               return a && a[1].trim() !== 'null';
             });
@@ -685,6 +688,11 @@
           for (const p of m.params) for (const k of knownTypesIn(p.type, c)) note(k, `parâmetro "${p.name}" de ${m.isCtor ? 'construtor' : m.name + '()'}`);
           if (m.returnType) for (const k of knownTypesIn(m.returnType, c)) note(k, `retorno de ${m.name}()`);
         }
+        // valor inicial de atributo também conta (ex.: padrao = new Pix())
+        for (const f of c.fields) {
+          if (!f.init) continue;
+          for (const id of new Set(identifiersIn(f.init))) note(resolve(id, c), `atributo "${f.name}" começa com ${short(f.init)}`);
+        }
         for (const { m, body } of allCode) {
           for (const id of new Set(identifiersIn(body))) {
             const k = resolve(id, c);
@@ -700,7 +708,39 @@
           return new RegExp('\\b' + n + '\\s*(\\[\\s*\\]|\\.\\.\\.)').test(code)
             || new RegExp('\\b(' + [...MANY_TYPES, ...MAP_TYPES].join('|') + ')\\s*<[^;(){}]*\\b' + n + '\\b').test(code);
         };
-        for (const [target, why] of deps) addRel({ type: 'dependency', from: c, to: target, mult: ['1', usedAsMany(target) ? '0..*' : '1'], reason: `${c.name} só usa ${target.name} dentro de método (${why}), sem guardar em atributo.` });
+        // "Só repassa": T aparece apenas em "T x = new T(...)" e x só é entregue em "new B(..., x, ...)".
+        // Ex.: Main cria o Pix só para entregar ao Menu. Guarda os B para o describe decidir se esconde.
+        const passedOnlyTo = (t) => {
+          const n = escapeRe(t.name);
+          const sigs = [...c.ctors, ...c.methods].map((m) => m.params.map((p) => p.type).join(' ') + ' ' + (m.returnType || '')).join(' ');
+          if (new RegExp('\\b' + n + '\\b').test(sigs)) return null;
+          const code = allCode.map((x) => x.body).join('\n');
+          const total = (code.match(new RegExp('\\b' + n + '\\b', 'g')) || []).length;
+          const decl = new RegExp('\\b' + n + '\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*new\\s+' + n + '\\s*\\(', 'g');
+          const vars = [];
+          let d;
+          while ((d = decl.exec(code))) vars.push(d[1]);
+          if (!vars.length || total !== vars.length * 2) return null;
+          const targets = new Set();
+          for (const v of vars) {
+            const others = (code.match(new RegExp('(?<![\\w$.])' + escapeRe(v) + '\\b', 'g')) || []).length - 1;
+            if (others < 1) return null;
+            let found = 0;
+            const reNew = /\bnew\s+([\w.]+)\s*(?:<[^>]*>)?\s*\(/g;
+            let a;
+            while ((a = reNew.exec(code))) {
+              const open = a.index + a[0].length - 1;
+              const close = matchClose(code, open, '(', ')');
+              const args = splitTopLevel(code.slice(open + 1, close), ',').map((x) => x.trim());
+              const hits = args.filter((x) => x === v).length;
+              const b = resolve(simpleName(a[1]), c);
+              if (hits && b) { found += hits; targets.add(b); }
+            }
+            if (found !== others) return null;
+          }
+          return targets.size ? [...targets] : null;
+        };
+        for (const [target, why] of deps) addRel({ type: 'dependency', from: c, to: target, mult: ['1', usedAsMany(target) ? '0..*' : '1'], reason: `${c.name} só usa ${target.name} dentro de método (${why}), sem guardar em atributo.`, passedTo: passedOnlyTo(target) });
       }
     }
 
@@ -798,7 +838,9 @@
       const holds = (b, t) => relations.some((x) => x.from === b && x.to === t && structural.has(x.type));
       relations = relations.filter((r) => {
         if (r.type !== 'dependency') return true;
+        if (!r.passedTo) return true;
         const via = relations.find((x) => x.from === r.from && x.to !== r.to && x !== r
+          && r.passedTo.includes(x.to)
           && (x.type === 'dependency' || structural.has(x.type)) && holds(x.to, r.to));
         if (via) { hidden.push({ rel: r, via: via.to }); return false; }
         return true;
@@ -839,10 +881,8 @@
     for (const r of model.relations) {
       let left = r.from.id;
       let right = r.to.id;
-      if (opts.showMultiplicity && r.mult && r.type !== 'association') {
+      if (opts.showMultiplicity && r.mult) {
         left = `${r.from.id} "${r.mult[0]}"`;
-        right = `"${r.mult[1]}" ${r.to.id}`;
-      } else if (opts.showMultiplicity && r.mult && r.type === 'association' && r.mult[1] !== '1') {
         right = `"${r.mult[1]}" ${r.to.id}`;
       }
       let line = `  ${left} ${arrows[r.type]} ${right}`;
