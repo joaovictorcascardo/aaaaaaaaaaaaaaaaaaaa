@@ -447,12 +447,30 @@
 
   function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+  // Classe de teste: Teste(s)/Test(s), *Test(s)/*Teste(s), ou arquivo em pasta test/tests/teste/testes
+  function isTestClass(c, f) {
+    if (/(Test|Tests|Teste|Testes)$/.test(c.name)) return true;
+    const p = String((f && (f.path || f.name)) || '').replace(/\\/g, '/');
+    return /(^|\/)(test|tests|teste|testes)\//i.test(p);
+  }
+
   function analyze(files, opts) {
-    opts = Object.assign({ includeDependencies: true }, opts || {});
+    opts = Object.assign({ includeDependencies: true, includeTests: false }, opts || {});
     const classes = [];
     const errors = [];
+    const ignored = [];
     for (const f of files) {
-      try { classes.push(...parseFile(f.content, f.name)); } catch (e) { errors.push(f.name + ': ' + e.message); }
+      try {
+        for (const c of parseFile(f.content, f.name)) {
+          if (!opts.includeTests && isTestClass(c, f)) { ignored.push(c.name); continue; }
+          classes.push(c);
+        }
+      } catch (e) { errors.push(f.name + ': ' + e.message); }
+    }
+    // pasta só de testes (ex.: gerou o diagrama da própria pasta "testes"): mostra tudo
+    if (!classes.length && ignored.length) {
+      ignored.length = 0;
+      for (const f of files) { try { classes.push(...parseFile(f.content, f.name)); } catch { /* já reportado */ } }
     }
 
     // ids únicos (nomes repetidos em pacotes diferentes)
@@ -665,7 +683,7 @@
       }
     }
 
-    return { classes, relations, warnings, errors };
+    return { classes, relations, warnings, errors, ignored };
   }
 
   function short(s) {
@@ -683,76 +701,121 @@
     return s.replace(/[{}"]/g, '');
   }
 
+  // Getter/setter de verdade: get/is + nome de um atributo da própria classe (sem parâmetros),
+  // ou set + atributo (1 parâmetro). Métodos de interface nunca são escondidos (são o contrato).
   function isAccessor(m, c) {
-    const fieldNames = new Set(c.fields.map((f) => f.name.toLowerCase()));
+    if (c.kind === 'interface' || m.isAbstract) return false;
     const mm = /^(get|set|is)([A-Z]\w*)$/.exec(m.name);
     if (!mm) return false;
-    return fieldNames.has(mm[2].toLowerCase()) || true;
+    const field = c.fields.find((f) => f.name.toLowerCase() === mm[2].toLowerCase());
+    if (!field) return false;
+    if (mm[1] === 'set') return m.params.length === 1;
+    if (mm[1] === 'is') return m.params.length === 0 && /^boolean$/i.test(field.type);
+    return m.params.length === 0;
+  }
+
+  const DEFAULT_VIEW = {
+    showFields: true, showMethods: true, showCtors: false, showAccessors: true, showDependencies: true,
+    showMultiplicity: true, showLabels: true, packageVisibility: false, style: 'uml', direction: 'TB', classFilter: null,
+    allDependencies: false,
+  };
+
+  // Modelo comum (texto já formatado) usado pelo Mermaid e pelo draw.io
+  function describe(result, opts) {
+    opts = Object.assign({}, DEFAULT_VIEW, opts || {});
+    const visible = result.classes.filter((c) => !opts.classFilter || opts.classFilter.has(c));
+    const visSet = new Set(visible);
+    // sem modificador (pacote): atributo vira -, método vira + (a menos que peça o ~ da UML)
+    const vis = (v, isField) => (v === '~' && !opts.packageVisibility ? (isField ? '-' : '+') : v);
+    const type = (t) => (t || '').replace(/\s+/g, ' ').trim();
+    const fmtParams = (params) => params.map((p) => (opts.style === 'uml' ? `${p.name}: ${type(p.type)}` : `${type(p.type)} ${p.name}`)).join(', ');
+
+    const classes = visible.map((c) => {
+      let stereotype = '';
+      if (c.kind === 'interface') stereotype = 'interface';
+      else if (c.kind === 'enum') stereotype = 'enumeration';
+      else if (c.kind === 'record') stereotype = 'record';
+      else if (c.kind === 'annotation') stereotype = 'annotation';
+      else if (c.isAbstract) stereotype = 'abstract';
+
+      const fields = [];
+      if (c.kind === 'enum') for (const e of c.enumConstants) fields.push({ text: e, isStatic: false, isConst: true });
+      if (opts.showFields) {
+        for (const f of c.fields) {
+          const fv = vis(f.visibility, true);
+          fields.push({
+            text: opts.style === 'uml' ? `${fv}${f.name}: ${type(f.type)}` : `${fv}${type(f.type)} ${f.name}`,
+            isStatic: f.isStatic,
+          });
+        }
+      }
+      const methods = [];
+      if (opts.showMethods) {
+        if (opts.showCtors) for (const m of c.ctors) methods.push({ text: `${vis(m.visibility, false)}${c.name}(${fmtParams(m.params)})`, ret: '', isStatic: false, isAbstract: false });
+        for (const m of c.methods) {
+          if (!opts.showAccessors && isAccessor(m, c)) continue;
+          const rt = type(m.returnType);
+          methods.push({
+            text: `${vis(m.visibility, false)}${m.name}(${fmtParams(m.params)})`,
+            ret: rt && rt !== 'void' ? rt : '',
+            isStatic: m.isStatic && !m.isAbstract,
+            isAbstract: m.isAbstract,
+          });
+        }
+      }
+      return { c, id: c.id, name: c.name, typeParams: c.typeParams || '', stereotype, fields, methods };
+    });
+
+    let relations = result.relations.filter((r) => visSet.has(r.from) && visSet.has(r.to)
+      && (r.type !== 'dependency' || opts.showDependencies));
+
+    // Dependência redundante: A ..> T quando A ..> B (ou A guarda B) e B já guarda T como atributo.
+    // Ex.: Main cria Pix só para entregar ao Menu, que guarda o Pix → basta Main ..> Menu.
+    const hidden = [];
+    if (!opts.allDependencies) {
+      const structural = new Set(['composition', 'aggregation', 'association']);
+      const holds = (b, t) => relations.some((x) => x.from === b && x.to === t && structural.has(x.type));
+      relations = relations.filter((r) => {
+        if (r.type !== 'dependency') return true;
+        const via = relations.find((x) => x.from === r.from && x.to !== r.to && x !== r
+          && (x.type === 'dependency' || structural.has(x.type)) && holds(x.to, r.to));
+        if (via) { hidden.push({ rel: r, via: via.to }); return false; }
+        return true;
+      });
+    }
+    return { classes, relations, hidden, opts };
   }
 
   function toMermaid(result, opts) {
-    opts = Object.assign({
-      showFields: true, showMethods: true, showCtors: false, showAccessors: true, showDependencies: true,
-      showMultiplicity: true, showLabels: true, packageVisibility: false, style: 'uml', direction: 'TB', classFilter: null,
-    }, opts || {});
-    const { classes, relations } = result;
-    const visible = classes.filter((c) => !opts.classFilter || opts.classFilter.has(c));
-    const visSet = new Set(visible);
+    const model = describe(result, opts);
+    opts = model.opts;
     const lines = ['classDiagram'];
     if (opts.direction && opts.direction !== 'TB') lines.push('  direction ' + opts.direction);
 
-    // sem modificador (pacote): atributo vira -, método vira + (a menos que peça o ~ da UML)
-    const vis = (v, isField) => (v === '~' && !opts.packageVisibility ? (isField ? '-' : '+') : v);
-    const fmtParams = (params) => params.map((p) => opts.style === 'uml'
-      ? `${p.name}: ${mmType(p.type)}`
-      : `${mmType(p.type)} ${p.name}`).join(', ');
-
-    for (const c of visible) {
-      const gen = c.typeParams ? '~' + mmType(c.typeParams).replace(/~/g, '') + '~' : '';
-      const label = c.id !== c.name ? `["${c.name}"]` : '';
+    for (const k of model.classes) {
+      const gen = k.typeParams ? '~' + mmType(k.typeParams).replace(/~/g, '') + '~' : '';
+      const label = k.id !== k.name ? `["${k.name}"]` : '';
       const body = [];
-      if (c.kind === 'interface') body.push('<<interface>>');
-      else if (c.kind === 'enum') body.push('<<enumeration>>');
-      else if (c.kind === 'record') body.push('<<record>>');
-      else if (c.kind === 'annotation') body.push('<<annotation>>');
-      else if (c.isAbstract) body.push('<<abstract>>');
-
-      if (c.kind === 'enum') for (const e of c.enumConstants) body.push(e);
-
-      if (opts.showFields) {
-        for (const f of c.fields) {
-          const t = mmType(f.type);
-          const fv = vis(f.visibility, true);
-          let s = opts.style === 'uml' ? `${fv}${f.name}: ${t}` : `${fv}${t} ${f.name}`;
-          if (f.isStatic) s += '$';
-          body.push(cleanMember(s));
-        }
-      }
-      if (opts.showMethods) {
-        if (opts.showCtors) for (const m of c.ctors) body.push(cleanMember(`${vis(m.visibility, false)}${c.name}(${fmtParams(m.params)})`));
-        for (const m of c.methods) {
-          if (!opts.showAccessors && isAccessor(m, c)) continue;
-          const rt = mmType(m.returnType);
-          let s = `${vis(m.visibility, false)}${m.name}(${fmtParams(m.params)})`;
-          if (rt && rt !== 'void') s += opts.style === 'uml' ? ` ${rt}` : ` ${rt}`;
-          if (m.isAbstract) s += '*';
-          else if (m.isStatic) s += '$';
-          body.push(cleanMember(s));
-        }
+      if (k.stereotype) body.push(`<<${k.stereotype}>>`);
+      for (const f of k.fields) body.push(cleanMember(mmType(f.text) + (f.isStatic ? '$' : '')));
+      for (const m of k.methods) {
+        let s = mmType(m.text);
+        if (m.ret) s += ' ' + mmType(m.ret);
+        if (m.isAbstract) s += '*';
+        else if (m.isStatic) s += '$';
+        body.push(cleanMember(s));
       }
       if (body.length) {
-        lines.push(`  class ${c.id}${gen}${label} {`);
+        lines.push(`  class ${k.id}${gen}${label} {`);
         for (const b of body) lines.push('    ' + b);
         lines.push('  }');
       } else {
-        lines.push(`  class ${c.id}${gen}${label}`);
+        lines.push(`  class ${k.id}${gen}${label}`);
       }
     }
 
     const arrows = { inheritance: '<|--', realization: '<|..', composition: '*--', aggregation: 'o--', association: '-->', dependency: '..>' };
-    for (const r of relations) {
-      if (!visSet.has(r.from) || !visSet.has(r.to)) continue;
-      if (r.type === 'dependency' && !opts.showDependencies) continue;
+    for (const r of model.relations) {
       let left = r.from.id;
       let right = r.to.id;
       if (opts.showMultiplicity && r.mult && r.type !== 'association') {
@@ -768,7 +831,7 @@
     return lines.join('\n');
   }
 
-  const api = { parseFile, analyze, toMermaid, stripJava };
+  const api = { parseFile, analyze, describe, toMermaid, stripJava };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.JavaUml = api;
 })(typeof self !== 'undefined' ? self : this);

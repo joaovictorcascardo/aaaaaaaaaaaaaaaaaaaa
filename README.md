@@ -6,9 +6,9 @@ Três formas de usar, todas com o mesmo leitor (`parser.js`):
 
 | | Onde | Resultado |
 |---|---|---|
-| **Plugin IntelliJ** | botão direito na pasta → *Java UML* | `diagrama-uml.png` + `diagrama-uml.mmd` na pasta |
+| **Plugin IntelliJ** | botão direito na pasta → *Java UML* | `diagrama-uml.png` + `.mmd` + `.drawio` na pasta |
 | **Extensão Chrome/Edge** | painel dentro do [Mermaid Live](https://mermaid.live) | diagrama injetado no editor |
-| **Linha de comando** | `node cli/java-uml.js <pasta>` | `.png` + `.mmd` |
+| **Linha de comando** | `node cli/java-uml.js <pasta>` | `.png` + `.mmd` + `.drawio` |
 
 ## Regras
 
@@ -25,6 +25,13 @@ Três formas de usar, todas com o mesmo leitor (`parser.js`):
 - Quando o código é ambíguo (cria **e** recebe de fora, ou o atributo nunca é preenchido), a relação vem marcada **CONFERIR** com o motivo.
 - Sem modificador de acesso: atributo vira `-` e método vira `+` (use `--til` para o `~` de pacote da UML).
 - Construtores ficam ocultos por padrão.
+- Classes de teste (`Teste`, `Testes`, `*Test`, pasta `test/`) ficam fora do diagrama (`--com-testes` inclui).
+- Dependência redundante é escondida: se `Main` só cria `Pix` para entregar ao `Menu`, e o `Menu` já guarda o `Pix`, aparece só `Main ..> Menu` (`--todas-dependencias` mostra todas).
+- Getters/setters de interface ou abstratos nunca são escondidos pelo "sem getters" (fazem parte do contrato).
+
+## Layout e .drawio
+
+O desenho usa o layout **ELK** (camadas, setas em ângulo reto, menos cruzamentos). O `.drawio` sai com **as mesmas posições e o mesmo traçado de setas do PNG**, mas tudo editável: arrastar blocos, mudar cores, mexer nas setas. Abre no [draw.io](https://app.diagrams.net) (Arquivo → Abrir), no app desktop ou no IntelliJ com o plugin *Diagrams.net Integration*.
 
 ## Plugin IntelliJ
 
@@ -37,6 +44,8 @@ Três formas de usar, todas com o mesmo leitor (`parser.js`):
 - *Gerar UML sem getters/setters*
 - *Gerar UML com construtores*
 - *Sem cor (tudo branco)* — liga/desliga; padrão é colorido
+
+O aviso traz os botões **Abrir PNG**, **Abrir .mmd** e **Abrir .drawio**.
 
 O PNG abre no editor e um aviso mostra o resumo e o que conferir.
 
@@ -61,6 +70,8 @@ node cli/java-uml.js <pasta> [opções]
   --sem-metodos       oculta métodos
   --sem-atributos     oculta atributos
   --sem-cor           branco com linhas pretas
+  --com-testes        inclui classes de teste
+  --todas-dependencias  mostra dependências redundantes
   --til               ~ para visibilidade de pacote
   --java              "Tipo nome" em vez de "nome: Tipo"
   --lado              esquerda → direita
@@ -68,14 +79,16 @@ node cli/java-uml.js <pasta> [opções]
   --nome <arquivo>    nome base (padrão: diagrama-uml)
 ```
 
-O PNG é desenhado pelo Chrome/Edge instalado, sem internet e sem dependências npm. Outro navegador: variável `JAVA_UML_BROWSER`.
+O PNG é desenhado pelo Chrome/Edge instalado, sem internet e sem dependências npm. Outro navegador: variável `JAVA_UML_BROWSER`. Layout antigo: `JAVA_UML_LAYOUT=dagre`.
 
 ## Estrutura
 
 ```
 parser.js               leitor Java → relações → Mermaid (usado por tudo)
 manifest.json, content.js, service-worker.js, icons/   extensão
-cli/java-uml.js         motor de linha de comando
+cli/java-uml.js         motor de linha de comando (PNG + MMD + DRAWIO)
+cli/drawio.js           gerador do .drawio
 cli/vendor/mermaid.min.js   Mermaid 12 (MIT)
+cli/vendor/elk/         layout ELK do Mermaid (MIT / EPL-2.0)
 intellij-plugin/        código do plugin + build.sh + dist/*.jar
 ```

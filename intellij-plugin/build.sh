@@ -14,8 +14,9 @@ rm -rf build dist stage && mkdir -p build/engine dist stage/cli/vendor
 cp -r resources/* build/
 # motor embutido
 cp ../parser.js stage/
-cp ../cli/java-uml.js ../cli/package.json stage/cli/
+cp ../cli/java-uml.js ../cli/drawio.js ../cli/package.json stage/cli/
 cp ../cli/vendor/mermaid.min.js stage/cli/vendor/
+cp -r ../cli/vendor/elk stage/cli/vendor/
 (cd stage && "$JDK/bin/jar" --create --no-manifest --file ../build/engine/engine.zip parser.js cli)
 date +%Y%m%d%H%M%S > build/engine/engine.version
 rm -rf stage

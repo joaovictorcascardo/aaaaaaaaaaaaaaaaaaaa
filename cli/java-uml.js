@@ -4,6 +4,7 @@
  * Lê todos os .java da pasta (e subpastas) e grava na própria pasta:
  *   diagrama-uml.mmd  código Mermaid
  *   diagrama-uml.png  imagem do diagrama
+ *   diagrama-uml.drawio  diagrama editável (draw.io / diagrams.net)
  *
  * Opções:
  *   --construtores     mostra construtores (padrão: oculto)
@@ -12,6 +13,8 @@
  *   --sem-metodos      oculta métodos
  *   --sem-atributos    oculta atributos
  *   --sem-cor          tudo branco com linhas pretas (padrão: colorido)
+ *   --todas-dependencias  mostra também dependências redundantes (A..>T quando A..>B e B guarda T)
+ *   --com-testes       inclui classes de teste (Teste, *Test...) — padrão: ignora
  *   --til              mostra ~ (visibilidade de pacote da UML) em vez de -/+
  *   --java             atributos no formato "Tipo nome" (padrão: "nome: Tipo")
  *   --lado             diagrama da esquerda para a direita
@@ -23,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const J = require(path.join(__dirname, '..', 'parser.js'));
+const { toDrawio } = require(path.join(__dirname, 'drawio.js'));
 
 const IGNORE_DIRS = new Set(['out', 'build', 'target', 'bin', '.idea', '.git', 'node_modules', '.gradle']);
 
@@ -42,6 +46,8 @@ function parseArgs(argv) {
     else if (x === '--sem-atributos') a.opts.showFields = false;
     else if (x === '--java') a.opts.style = 'java';
     else if (x === '--sem-cor') a.theme = 'redux';
+    else if (x === '--todas-dependencias') a.opts.allDependencies = true;
+    else if (x === '--com-testes') a.includeTests = true;
     else if (x === '--til') a.opts.packageVisibility = true;
     else if (x === '--lado') a.opts.direction = 'LR';
     else if (x === '--so-mmd') a.png = false;
@@ -84,6 +90,8 @@ async function renderPng(code, outFile, theme) {
   const executablePath = findBrowser();
   if (!executablePath) throw new Error('Chrome/Edge não encontrado. Defina JAVA_UML_BROWSER com o caminho do navegador.');
 
+  const server = await startServer();
+  let geometry = {};
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'java-uml-'));
   const proc = spawn(executablePath, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -135,12 +143,30 @@ async function renderPng(code, outFile, theme) {
     };
 
     await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1200, deviceScaleFactor: 2, mobile: false });
-    await evaluate(`document.documentElement.innerHTML = '<head></head><body style="margin:0;background:#fff"><div id="c" style="display:inline-block;padding:24px;background:#fff"></div></body>'; true`);
-    await evaluate(fs.readFileSync(path.join(__dirname, 'vendor', 'mermaid.min.js'), 'utf8') + '\n;true');
+    // página servida localmente (o ELK é um módulo ES e precisa de http)
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.port}/render.html` });
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      try { ready = await evaluate('window.__ready === true'); } catch { /* carregando */ }
+      if (!ready) await sleep(100);
+    }
+    if (!ready) throw new Error('não consegui carregar o Mermaid no navegador');
+    const layout = process.env.JAVA_UML_LAYOUT || 'elk';
     const box = await evaluate(`(async () => {
       const src = ${JSON.stringify(code)};
       try {
-        mermaid.initialize({ startOnLoad: false, theme: ${JSON.stringify(theme || process.env.JAVA_UML_THEME || 'redux-color')}, look: ${JSON.stringify(process.env.JAVA_UML_LOOK || 'neo')}, themeCSS: ${JSON.stringify(CARD_CSS)}, securityLevel: 'strict', fontFamily: 'Arial, Helvetica, sans-serif', markdownAutoWrap: false, class: { wrappingWidth: 2000 } });
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: ${JSON.stringify(theme || process.env.JAVA_UML_THEME || 'redux-color')},
+          look: ${JSON.stringify(process.env.JAVA_UML_LOOK || 'neo')},
+          layout: ${JSON.stringify(layout)},
+          elk: { nodePlacementStrategy: ${JSON.stringify(process.env.JAVA_UML_PLACEMENT || 'NETWORK_SIMPLEX')}, mergeEdges: false, cycleBreakingAlgorithm: 'GREEDY_MODEL_ORDER', considerModelOrder: 'NODES_AND_EDGES' },
+          themeCSS: ${JSON.stringify(CARD_CSS)},
+          securityLevel: 'strict',
+          fontFamily: 'Arial, Helvetica, sans-serif',
+          markdownAutoWrap: false,
+          class: { wrappingWidth: 2000 },
+        });
         const { svg } = await mermaid.render('uml', src);
         const c = document.getElementById('c');
         c.innerHTML = svg;
@@ -148,10 +174,37 @@ async function renderPng(code, outFile, theme) {
         const vb = el.viewBox && el.viewBox.baseVal;
         if (vb && vb.width) { el.style.maxWidth = 'none'; el.setAttribute('width', vb.width); el.setAttribute('height', vb.height); }
         const r = c.getBoundingClientRect();
-        return { w: Math.ceil(r.width), h: Math.ceil(r.height) };
+        // posição de cada classe (para o .drawio sair com o mesmo arranjo)
+        const nodes = {};
+        for (const g of el.querySelectorAll('g.node')) {
+          const m = /classId-(.+)-\\d+$/.exec(g.id || '');
+          if (!m) continue;
+          const b = g.getBoundingClientRect();
+          const shape = g.querySelector('path, rect, polygon');
+          const st = shape ? getComputedStyle(shape) : null;
+          nodes[m[1]] = { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height, fill: st ? st.fill : '', stroke: st ? st.stroke : '' };
+        }
+        // traçado de cada seta (pontos já em coordenadas da imagem), na ordem em que o Mermaid desenha
+        const edges = [];
+        for (const p of el.querySelectorAll('.edgePaths path, path.relation')) {
+          if (!p.getTotalLength || edges.some((e) => e.el === p)) continue;
+          const len = p.getTotalLength();
+          const ctm = p.getScreenCTM();
+          const pts = [];
+          for (let d = 0; d <= len; d += 3) {
+            const q = p.getPointAtLength(Math.min(d, len)).matrixTransform(ctm);
+            pts.push([q.x - r.left, q.y - r.top]);
+          }
+          const q = p.getPointAtLength(len).matrixTransform(ctm);
+          pts.push([q.x - r.left, q.y - r.top]);
+          edges.push({ el: p, id: p.id || '', pts });
+        }
+        return { w: Math.ceil(r.width), h: Math.ceil(r.height), nodes, edges: edges.map((e) => ({ id: e.id, pts: e.pts })) };
       } catch (e) { return { error: String(e && e.message || e) }; }
     })()`);
     if (box.error) throw new Error('Mermaid não conseguiu desenhar: ' + box.error);
+    geometry = { nodes: box.nodes, edges: box.edges };
+    if (process.env.JAVA_UML_DEBUG) fs.writeFileSync(outFile + '.geo.json', JSON.stringify(geometry, null, 1));
 
     await send('Emulation.setDeviceMetricsOverride', { width: Math.max(box.w, 200), height: Math.max(box.h, 200), deviceScaleFactor: 2, mobile: false });
     const shot = await send('Page.captureScreenshot', {
@@ -161,10 +214,36 @@ async function renderPng(code, outFile, theme) {
     fs.writeFileSync(outFile, Buffer.from(shot.data, 'base64'));
   } finally {
     try { ws && ws.close(); } catch { /* ignora */ }
+    server.close();
     proc.kill();
     await sleep(300);
     try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp */ }
   }
+  return geometry;
+}
+
+// Servidor só em 127.0.0.1, porta aleatória, servindo a pasta vendor (Mermaid + ELK).
+function startServer() {
+  const http = require('http');
+  const vendor = path.join(__dirname, 'vendor');
+  const page = '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+    + '<body style="margin:0;background:#fff"><div id="c" style="display:inline-block;padding:24px;background:#fff"></div>'
+    + '<script src="/mermaid.min.js"></script>'
+    + '<script type="module">'
+    + 'try { const elk = (await import("/elk/mermaid-layout-elk.esm.min.mjs")).default; mermaid.registerLayoutLoaders(elk); } catch (e) { console.error(e); }'
+    + 'window.__ready = true;</script></body></html>';
+  const srv = http.createServer((req, res) => {
+    const url = decodeURIComponent((req.url || '/').split('?')[0]);
+    if (url === '/render.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(page); return; }
+    const file = path.normalize(path.join(vendor, url));
+    if (!file.startsWith(vendor + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
+    const type = /\.(m?js)$/.test(file) ? 'text/javascript; charset=utf-8' : 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve) => {
+    srv.listen(0, '127.0.0.1', () => resolve({ port: srv.address().port, close: () => srv.close() }));
+  });
 }
 
 // cardinalidade (1, 0..*) maior e em negrito para ler fácil
@@ -185,7 +264,8 @@ async function main() {
   const files = collect(dir, []);
   if (!files.length) { console.error('Nenhum arquivo .java em ' + dir); process.exit(3); }
 
-  const result = J.analyze(files);
+  const result = J.analyze(files, { includeTests: !!args.includeTests });
+  const model = J.describe(result, args.opts);
   const code = J.toMermaid(result, args.opts);
   const mmdFile = path.join(dir, args.name + '.mmd');
   const pngFile = path.join(dir, args.name + '.png');
@@ -195,8 +275,9 @@ async function main() {
   console.log(`${files.length} arquivo(s) .java, ${result.classes.length} classe(s)`);
   for (const w of result.warnings) console.log('AVISO: ' + w);
   for (const e of result.errors) console.log('ERRO ao ler: ' + e);
+  if (result.ignored && result.ignored.length) console.log('Ignorada(s) por ser teste: ' + result.ignored.join(', ') + ' (use --com-testes para incluir)');
 
-  const rels = result.relations.filter((r) => !args.noDeps || r.type !== 'dependency');
+  const rels = model.relations;
   console.log('\nRelações:');
   for (const r of rels) {
     const pair = r.type === 'inheritance' || r.type === 'realization' ? `${r.to.name} -> ${r.from.name}` : `${r.from.name} -> ${r.to.name}`;
@@ -204,12 +285,20 @@ async function main() {
     console.log(`      ${r.reason}`);
   }
   const checks = rels.filter((r) => r.check).length;
+  if (model.hidden.length) {
+    console.log('\nDependências redundantes escondidas (use --todas-dependencias):');
+    for (const h of model.hidden) console.log(`  ${h.rel.from.name} -> ${h.rel.to.name} (já passa por ${h.via.name})`);
+  }
 
   console.log('\nGerado: ' + mmdFile);
+  let geometry = {};
   if (args.png) {
-    await renderPng(code, pngFile, args.theme);
+    geometry = await renderPng(code, pngFile, args.theme);
     console.log('Gerado: ' + pngFile);
   }
+  const drawioFile = path.join(dir, args.name + '.drawio');
+  fs.writeFileSync(drawioFile, toDrawio(model, geometry, { noColor: args.theme === 'redux', name: path.basename(dir) }), 'utf8');
+  console.log('Gerado: ' + drawioFile);
   console.log(`RESUMO: ${result.classes.length} classes, ${rels.length} relações, ${checks} para conferir`);
 }
 

@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Botão direito numa pasta (ou arquivo .java) → gera diagrama-uml.mmd e diagrama-uml.png na pasta.
+ * Botão direito numa pasta (ou arquivo .java) → gera diagrama-uml.mmd, .png e .drawio na pasta.
  * Chama o motor Node (java-uml.js), o mesmo usado pela extensão do Mermaid.
  */
 public class GerarUmlAction extends AnAction {
@@ -63,7 +63,7 @@ public class GerarUmlAction extends AnAction {
         try {
             cli = cliFile();
         } catch (Exception ex) {
-            avisar(project, "Motor não encontrado", esc(ex.getMessage()), NotificationType.ERROR, null, null);
+            avisar(project, "Motor não encontrado", esc(ex.getMessage()), NotificationType.ERROR, null, null, null);
             return;
         }
 
@@ -87,7 +87,7 @@ public class GerarUmlAction extends AnAction {
                 try {
                     out = new CapturingProcessHandler(cmd).runProcess(180_000);
                 } catch (Exception ex) {
-                    avisar(project, "Erro ao gerar UML", esc(ex.getMessage()) + "<br>O Node.js está instalado?", NotificationType.ERROR, null, null);
+                    avisar(project, "Erro ao gerar UML", esc(ex.getMessage()) + "<br>O Node.js está instalado?", NotificationType.ERROR, null, null, null);
                     return;
                 }
 
@@ -96,11 +96,13 @@ public class GerarUmlAction extends AnAction {
                 VirtualFile mmd = LocalFileSystem.getInstance().refreshAndFindFileByPath(base + ".mmd");
                 if (png != null) png.refresh(false, false);
                 if (mmd != null) mmd.refresh(false, false);
+                VirtualFile drawio = LocalFileSystem.getInstance().refreshAndFindFileByPath(base + ".drawio");
+                if (drawio != null) drawio.refresh(false, false);
                 dir.refresh(false, false);
 
                 if (out.getExitCode() != 0 || out.isTimeout()) {
                     String msg = out.isTimeout() ? "Demorou demais (mais de 3 min)." : esc(out.getStderr().isBlank() ? out.getStdout() : out.getStderr());
-                    avisar(project, "Erro ao gerar UML", msg, NotificationType.ERROR, null, mmd);
+                    avisar(project, "Erro ao gerar UML", msg, NotificationType.ERROR, null, mmd, null);
                     return;
                 }
 
@@ -108,17 +110,20 @@ public class GerarUmlAction extends AnAction {
                 String resumo = "";
                 List<String> conferir = new ArrayList<>();
                 List<String> avisos = new ArrayList<>();
+                String ignoradas = "";
                 for (String line : out.getStdout().split("\\R")) {
                     if (line.startsWith("RESUMO: ")) resumo = line.substring(8);
                     else if (line.contains("[CONFERIR]")) conferir.add(line.replace("[CONFERIR]", "").trim());
                     else if (line.startsWith("AVISO: ") || line.startsWith("ERRO ao ler")) avisos.add(line);
+                    else if (line.startsWith("Ignorada(s) por ser teste: ")) ignoradas = line.substring(27).replaceAll("\\s*\\(use.*$", "");
                 }
                 body.append(esc(resumo));
+                if (!ignoradas.isEmpty()) body.append("<br>Classes de teste fora do diagrama: ").append(esc(ignoradas));
                 for (String a : avisos) body.append("<br>⚠ ").append(esc(a));
                 for (String c : conferir) body.append("<br>⚠ Conferir: ").append(esc(c));
 
                 NotificationType type = conferir.isEmpty() && avisos.isEmpty() ? NotificationType.INFORMATION : NotificationType.WARNING;
-                avisar(project, "UML gerado em " + dir.getName(), body.toString(), type, png, mmd);
+                avisar(project, "UML gerado em " + dir.getName(), body.toString(), type, png, mmd, drawio);
 
                 if (png != null) {
                     ApplicationManager.getApplication().invokeLater(() -> {
@@ -129,11 +134,22 @@ public class GerarUmlAction extends AnAction {
         }.queue();
     }
 
-    private static void avisar(Project project, String title, String content, NotificationType type, VirtualFile png, VirtualFile mmd) {
+    // Com o plugin "Diagrams.net Integration" abre editável dentro do IntelliJ; sem ele, no app padrão do sistema (draw.io).
+    private static void abrirDrawio(Project project, VirtualFile drawio) {
+        boolean pluginDrawio = false;
+        for (String id : new String[] {"de.docs_as_co.intellij.plugin.diagramsnet", "de.docs_as_co.intellij.plugin.drawio"}) {
+            if (com.intellij.ide.plugins.PluginManagerCore.isPluginInstalled(com.intellij.openapi.extensions.PluginId.getId(id))) pluginDrawio = true;
+        }
+        if (pluginDrawio) FileEditorManager.getInstance(project).openFile(drawio, true);
+        else com.intellij.ide.actions.RevealFileAction.openFile(new java.io.File(drawio.getPath()));
+    }
+
+    private static void avisar(Project project, String title, String content, NotificationType type, VirtualFile png, VirtualFile mmd, VirtualFile drawio) {
         Notification n = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
                 .createNotification(title, content, type);
         if (png != null) n.addAction(NotificationAction.createSimple("Abrir PNG", () -> FileEditorManager.getInstance(project).openFile(png, true)));
         if (mmd != null) n.addAction(NotificationAction.createSimple("Abrir .mmd", () -> FileEditorManager.getInstance(project).openFile(mmd, true)));
+        if (drawio != null) n.addAction(NotificationAction.createSimple("Abrir .drawio", () -> abrirDrawio(project, drawio)));
         n.notify(project);
     }
 
